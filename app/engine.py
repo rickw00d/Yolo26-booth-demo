@@ -18,13 +18,15 @@ from .game import Game
 from .labels import label, norm_lang
 from .zhconv import convert
 from .privacy import FaceBlur
+from .emotion import COLORS as EMO_COLORS, NAMES as EMO_NAMES, EmotionReader
 
 log = logging.getLogger("engine")
 
-MODES = ["detect", "segment", "pose", "multi", "openvocab"]
+MODES = ["detect", "segment", "pose", "multi", "openvocab", "emotion"]
 TASKS = {"detect": "detect", "segment": "segment", "pose": "pose"}
 MODE_ZH = {"detect": "物件偵測", "segment": "實例分割", "pose": "人體姿態",
-           "multi": "多模型同時運行", "openvocab": "開放詞彙(自由輸入)"}
+           "multi": "多模型同時運行", "openvocab": "開放詞彙(自由輸入)",
+           "emotion": "表情辨識"}
 
 DEFAULT_VOCAB = [("person", "人"), ("glasses", "眼鏡"), ("watch", "手錶"),  # 中文為繁體;簡體介面顯示時會轉換
                  ("lanyard", "識別證吊繩"), ("bottle", "瓶子")]
@@ -86,6 +88,7 @@ class Engine:
         self.face_blur = FaceBlur(pcfg)
         self.blur_vlm = bool(pcfg.get("blur_vlm", True))
         self.face_every_n = max(1, int(pcfg.get("every_n", 2)))
+        self.emotion = EmotionReader(cfg.get("emotion", {}), ROOT)
 
         self.mode = cfg.get("default_mode", "detect")
         self._models: dict[str, object] = {}
@@ -183,6 +186,7 @@ class Engine:
             raise ValueError(mode)
         self.mode = mode
         self._trails.clear()
+        self.emotion.reset()
 
     def _locate_faces(self, frame, r_pose, r_main=None):
         """人臉位置 = 姿態關鍵點找到的臉 + 主模型偵測到「人」但沒找到臉時的人框頂部。"""
@@ -224,6 +228,10 @@ class Engine:
         for m in ("detect", "segment", "pose", "openvocab", "face"):
             with self._model_lock:
                 self._load(m)
+        try:
+            self.emotion.load()
+        except Exception as e:   # 情緒模型缺少時其他模式照常運作
+            log.warning("情緒模型載入失敗:%s", e)
 
     # ---------- 主迴圈 ----------
     def start(self):
@@ -254,9 +262,18 @@ class Engine:
             try:
                 with self._model_lock:
                     t0 = time.perf_counter()
+                    emotions = []
                     if mode == "multi":
                         r_main = self._infer(self._load("segment"), frame)
                         r_pose = self._infer(self._load("pose"), frame)
+                        models_running = 2
+                    elif mode == "emotion":   # 姿態模型找人與眼鼻 → 情緒模型判斷表情(用未模糊的原始影格)
+                        r_main = r_pose = self._infer(self._load("pose"), frame)
+                        if r_pose.keypoints is not None and len(r_pose.keypoints):
+                            ids = (r_pose.boxes.id.int().cpu().tolist()
+                                   if r_pose.boxes is not None and r_pose.boxes.id is not None else None)
+                            emotions = self.emotion.load().read(
+                                frame, r_pose.keypoints.data.cpu().numpy(), ids)
                         models_running = 2
                     else:
                         r_main = self._infer(self._load(mode), frame)
@@ -271,7 +288,7 @@ class Engine:
                 continue
 
             with self._job_cond:
-                self._job = (frame, r_main, r_pose, mode, faces, infer_ms, models_running)
+                self._job = (frame, r_main, r_pose, mode, faces, infer_ms, models_running, emotions)
                 self._job_cond.notify()
 
     def _render_loop(self):
@@ -291,12 +308,12 @@ class Engine:
                 log.exception("繪圖失敗")
 
     def _render_one(self, job, fps_ema, t_prev):
-        frame, r_main, r_pose, mode, faces, infer_ms, models_running = job
+        frame, r_main, r_pose, mode, faces, infer_ms, models_running, emotions = job
         base = frame
         if self.face_blur.enabled:
             base = frame.copy()
             self.face_blur.apply(base, faces)
-        out, summary = self._draw(base, r_main, r_pose, mode)
+        out, summary = self._draw(base, r_main, r_pose, mode, emotions)
         ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY,
                                              self.cfg["server"].get("jpeg_quality", 80)])
         if ok:
@@ -325,11 +342,12 @@ class Engine:
             "unique_total": sum(len(v) for v in self._seen.values()),
             "face_blur": self.face_blur.enabled,
             "faces": len(faces),
+            "emotions": summary.get("emotions", {}),
         }
         return fps_ema, t_prev
 
     # ---------- 繪圖 ----------
-    def _draw(self, frame, r, r_pose, mode):
+    def _draw(self, frame, r, r_pose, mode, emotions=()):
         img = frame.copy()
         names = r.names
         extra_zh = None
@@ -359,6 +377,9 @@ class Engine:
                 present.add(name)
                 if tid is not None:
                     self._seen[name].add(int(tid))
+                if mode == "emotion":   # 表情模式只畫臉部框與表情,不畫人框
+                    continue
+                if tid is not None:
                     self._trails[tid].append(((x1 + x2) // 2, (y1 + y2) // 2))
                 if mode != "pose":
                     render.corner_box(img, x1, y1, x2, y2, col)
@@ -368,13 +389,29 @@ class Engine:
             if r.masks is not None:
                 render.draw_masks(img, r.masks.xy, colors)
             render.draw_trails(img, self._trails, self._track_colors)
-        if r_pose is not None and r_pose.keypoints is not None and len(r_pose.keypoints):
+        if (mode != "emotion" and r_pose is not None and r_pose.keypoints is not None
+                and len(r_pose.keypoints)):
             render.draw_pose(img, r_pose.keypoints.data.cpu().numpy())
+        emo_counts = defaultdict(int)
+        if mode == "emotion":
+            counts.clear()
+            names_l = EMO_NAMES[self.lang]
+            for e in emotions:
+                x1, y1, x2, y2 = e["box"]
+                col = EMO_COLORS[e["cls"]]
+                render.corner_box(img, x1, y1, x2, y2, col)
+                ename = names_l[e["cls"]]
+                # 臉貼著畫面邊緣時,標籤往內移,避免被切掉
+                lx = min(max(0, x1), img.shape[1] - 160)
+                labels.append((lx, max(y1, 34), f"{ename} {e['conf']:.0%}", col))
+                counts[ename] += 1
+                emo_counts[EMO_NAMES["en"][e["cls"]].lower()] += 1
         img = render.draw_labels(img, labels, self.lang)
         # 清掉已消失的軌跡,避免記憶體成長
         if len(self._trails) > 200:
             self._trails.clear()
-        return img, {"counts": dict(counts), "present": present, "objects": objects[:30]}
+        return img, {"counts": dict(counts), "present": present, "objects": objects[:30],
+                     "emotions": dict(emo_counts)}
 
     # ---------- 對外介面 ----------
     def wait_jpeg(self, last_seq: int, timeout=1.0):

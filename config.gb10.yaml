@@ -6,8 +6,10 @@
 # 標「未確認」的項目還沒在 GB10 實機上測過,到現場請先跑 tools/check_env.py。
 
 camera:
-  backend: v4l2        # Linux 用 V4L2;index 也可以寫成 /dev/video0
-  index: 0
+  backend: v4l2        # Linux 用 V4L2
+  # auto = 自動使用第一台可用的 USB 攝影機(裝置編號變成 video1 等也找得到)。
+  # 接了多台鏡頭要指定時,可寫 0、/dev/video0 或 /dev/v4l/by-id/… 的固定路徑
+  index: auto
   width: 1280          # USB 鏡頭若支援 1080p MJPG,可改 1920×1080(未確認)
   height: 720
 

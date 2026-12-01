@@ -1,13 +1,14 @@
 """執行緒化影像來源:永遠只保留最新影格,斷線自動重連。
 
 來源可以是:
-  - 攝影機編號(0、1…)或裝置路徑(/dev/video0):走 MSMF / V4L2
+  - 攝影機編號(0、1…)、裝置路徑(/dev/video0、/dev/v4l/by-id/…)或 auto(自動找第一台可用的攝影機):走 MSMF / V4L2
   - 串流網址或影片檔:走 FFmpeg
       rtsp://…(IP 攝影機)、http(s)://….m3u8 / .mp4 / .mjpg、本機影片檔(播完自動重播)
       YouTube 或內嵌 YouTube 的網頁:先用 yt-dlp 解析出真正的串流網址
 串流會先緩衝幾秒再以固定速率播放:HLS(YouTube)是一段一段送來的,
 直接顯示會「快轉 → 停住」交替。
 """
+import glob
 import logging
 import os
 import platform
@@ -52,7 +53,27 @@ def is_stream(src) -> bool:
     if isinstance(src, int):
         return False
     s = str(src).strip()
-    return not (s.isdigit() or s.startswith("/dev/video"))
+    return not (s.isdigit() or s.lower() == "auto" or s.startswith(("/dev/video", "/dev/v4l/")))
+
+
+def device_candidates(index) -> list:
+    """camera.index 為 auto 時列出要依序嘗試的攝影機;否則只有設定的那一台。
+
+    Linux:優先用 /dev/v4l/by-id 底下的擷取裝置(每台 USB 鏡頭一個 index0),裝置重新編號也找得到;
+    其他平台:依序試 0–4。
+    """
+    if str(index).strip().lower() != "auto":
+        return [index]
+    if platform.system() == "Linux":
+        by_id = sorted(glob.glob("/dev/v4l/by-id/*-video-index0"))
+        nodes = sorted(glob.glob("/dev/video*"), key=lambda p: int(p[10:]) if p[10:].isdigit() else 99)
+        seen, out = set(), []
+        for p in [os.path.realpath(p) for p in by_id] + nodes:
+            if p not in seen:
+                seen.add(p)
+                out.append(p)
+        return out
+    return list(range(5))
 
 
 def _redact(url: str) -> str:
@@ -80,10 +101,13 @@ class Camera:
         self.connected = False
         self.actual_size = (0, 0)
         self.buffering = False
+        self.opened_device = None  # camera.index 為 auto 時實際開到的裝置
 
     @property
     def label(self) -> str:
         if not is_stream(self.index):
+            if str(self.index).lower() == "auto" and self.opened_device is not None:
+                return f"#{self.opened_device}"
             return f"#{self.index}"
         s = str(self.index)
         return urlparse(s).hostname or os.path.basename(s)
@@ -162,6 +186,16 @@ class Camera:
         return cv2.CAP_MSMF if platform.system() == "Windows" else cv2.CAP_V4L2
 
     def _open_device(self, index):
+        for dev in device_candidates(index):
+            cap = self._open_one(dev)
+            if cap is not None:
+                self.opened_device = dev
+                return cap
+        return None
+
+    def _open_one(self, index):
+        if isinstance(index, str) and index.startswith("/dev/v4l/"):
+            index = os.path.realpath(index)   # OpenCV V4L2 開不了 by-id 符號連結,轉成 /dev/videoN
         cap = cv2.VideoCapture(index, self._backend())
         if not cap.isOpened():
             cap.release()

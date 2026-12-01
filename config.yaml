@@ -33,7 +33,7 @@ models:
   openvocab_fallback: yoloe-11s-seg.pt
 preload: false        # true = 啟動時把所有模型載入(GB10 建議開)
 
-default_mode: detect  # detect | segment | pose | multi | openvocab
+default_mode: detect  # detect | segment | pose | multi | openvocab | emotion
 conf: 0.40
 tracker: bytetrack.yaml
 trail_length: 30      # 追蹤軌跡長度(影格數)
@@ -48,6 +48,15 @@ privacy:
   hold_frames: 6        # 保留最近幾個影格的人臉位置,避免漏偵測時人臉閃現
   kpt_conf: 0.3
   blur_vlm: true        # 送給 VLM 的畫面也模糊(較安全;AI 就無法描述臉部細節)
+
+# 表情辨識模式(按 6):姿態模型找眼鼻 → FER+ 判斷 8 種臉部表情。建議當作訪客自願參與的模式,並張貼告示
+emotion:
+  model: emotion-ferplus-8.onnx   # tools/prefetch_models.py 會下載(ONNX Model Zoo,MIT 授權,約 35 MB)
+  kpt_conf: 0.5         # 鼻子與雙眼的關鍵點信心門檻;只判斷看得到雙眼的正臉
+  min_eye_px: 12        # 眼距小於此像素(人太遠)就不判斷
+  smooth: 0.35          # 同一人的結果平滑程度(新結果權重),越小越穩定
+  max_faces: 6          # 每個影格最多判斷幾張臉(每張約 4 ms)
+  threads: 16           # 表情模型用的 CPU 執行緒數(太少會變慢:1 條約 30 ms/張)
 
 ollama:
   url: http://127.0.0.1:11434

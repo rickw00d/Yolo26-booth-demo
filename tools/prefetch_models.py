@@ -11,6 +11,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)   # Ultralytics 會把權重下載到目前目錄
 
+EMOTION_URL = ("https://github.com/onnx/models/raw/main/validated/vision/"
+               "body_analysis/emotion_ferplus/model/emotion-ferplus-8.onnx")
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -38,6 +41,15 @@ def main():
             break
         except Exception as e:
             print(f"  {w} 失敗:{e}")
+    emo = ROOT / cfg.get("emotion", {}).get("model", "emotion-ferplus-8.onnx")
+    if emo.exists():
+        print(f"確認 {emo.name}")
+    else:
+        import urllib.request
+        print(f"下載 {emo.name}(表情辨識,約 35 MB)")
+        tmp = emo.with_suffix(".part")
+        urllib.request.urlretrieve(EMOTION_URL, tmp)
+        tmp.replace(emo)
     print("完成。")
 
 

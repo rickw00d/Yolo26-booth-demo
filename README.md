@@ -14,6 +14,7 @@ It was developed on a Windows laptop (RTX 4060 8GB) and has been ported to and t
 | Human pose | 17-keypoint skeleton | `3` |
 | Multi-model | Segmentation and pose models run together | `4` |
 | Open vocabulary | Type anything ("red cup, glasses", in English or Chinese). An LLM translates it and YOLOE finds it, with no retraining | `5` |
+| Facial expression | Reads 8 facial expressions (neutral, happy, surprised, sad, angry, disgusted, afraid, contempt) on frontal faces with the FER+ model. Runs on the unblurred frame, so labels still show when face blur is on. Meant as an opt-in mode with its own notice | `6` |
 | Ask AI | An on-device VLM looks at the live frame and streams its answer. Chinese answers are converted on the fly with OpenCC: `s2twp` for Traditional (Taiwan), `tw2sp` for Simplified (Mainland) | `D` (describe) |
 | Item challenge | Show 5 requested items to the camera within 30 s, with score and leaderboard | `G` |
 | CPU vs GPU | Runs the same frame on CPU and on GPU | `B` |
@@ -37,7 +38,7 @@ python -m venv .venv
 Then open <http://localhost:8000> and press `F` for fullscreen.
 At the booth, run `start_demo.bat` instead. It restarts the app automatically if it crashes.
 
-- YOLO weights download on first use. **Before the show, switch through all five modes once while online.**
+- YOLO weights download on first use. **Before the show, switch through all six modes once while online.** The expression model (`emotion-ferplus-8.onnx`) is downloaded by `tools/prefetch_models.py`.
 - To change the camera, edit `camera.index` in `config.yaml`. To use a stream or video file instead, see [Streams and video files](#streams-and-video-files).
 - To change the default language, edit `ui.language` in `config.yaml` (`zh-TW`, `zh-CN` or `en`).
 
@@ -91,6 +92,7 @@ Inference and rendering run in separate threads, so the GPU never waits for the 
 | `app/camera.py` | Threaded capture (USB camera, stream or video file) with auto-reconnect and stream buffering |
 | `app/engine.py` | Model management, inference, render pipeline, stats, CPU/GPU benchmark |
 | `app/privacy.py` | Face blur |
+| `app/emotion.py` | Facial expression reading (face alignment from pose keypoints + FER+) |
 | `app/render.py` | Neon corner boxes, masks, skeletons, trails, CJK text |
 | `app/llm.py` | Ollama client (bilingual prompts) |
 | `app/zhconv.py` | Streaming Traditional ↔ Simplified conversion (OpenCC `s2twp` / `tw2sp`) |
@@ -190,7 +192,7 @@ Docker was not needed. `setup_gb10.sh` needs `sudo` for the apt step; everything
 
 ## Pre-show checklist
 
-- [ ] All five modes switched through once and weights downloaded
+- [ ] All six modes switched through once and weights downloaded
 - [ ] Detection and face blur tested under the booth lighting
 - [ ] Full run with the network cable unplugged, to confirm offline operation
 - [ ] Soak test of 8 hours or more
