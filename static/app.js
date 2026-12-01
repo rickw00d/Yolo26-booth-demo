@@ -32,7 +32,8 @@ const I18N = {
     benchStart: "開始比較", benchRunning: "測試中…", benchFail: "測試失敗",
     speedup: (x) => `GPU 快 ${x} 倍`,
     modes: { detect: "物件偵測", segment: "實例分割", pose: "人體姿態",
-             multi: "多模型同時運行", openvocab: "自由辨識(開放詞彙)" },
+             multi: "多模型同時運行", openvocab: "自由辨識(開放詞彙)", emotion: "表情辨識" },
+    emotionPill: "😊 表情辨識 · 自願參與,不儲存影像",
     status: { starting: "啟動中", running: "運行中", loading: "載入模型", error: "錯誤" },
     temp: "溫度", camera: "攝影機", uptime: "已運行",
   },
@@ -61,7 +62,8 @@ const I18N = {
     benchStart: "开始比较", benchRunning: "测试中…", benchFail: "测试失败",
     speedup: (x) => `GPU 快 ${x} 倍`,
     modes: { detect: "目标检测", segment: "实例分割", pose: "人体姿态",
-             multi: "多模型同时运行", openvocab: "自由识别(开放词汇)" },
+             multi: "多模型同时运行", openvocab: "自由识别(开放词汇)", emotion: "表情识别" },
+    emotionPill: "😊 表情识别 · 自愿参与,不保存图像",
     status: { starting: "启动中", running: "运行中", loading: "加载模型", error: "错误" },
     temp: "温度", camera: "摄像头", uptime: "已运行",
   },
@@ -90,7 +92,8 @@ const I18N = {
     benchStart: "Run comparison", benchRunning: "Running…", benchFail: "Benchmark failed",
     speedup: (x) => `GPU is ${x}× faster`,
     modes: { detect: "Object detection", segment: "Segmentation", pose: "Human pose",
-             multi: "Multi-model", openvocab: "Open vocabulary" },
+             multi: "Multi-model", openvocab: "Open vocabulary", emotion: "Facial expression" },
+    emotionPill: "😊 Expression reading · opt-in, no images stored",
     status: { starting: "Starting", running: "Running", loading: "Loading model", error: "Error" },
     temp: "Temp", camera: "Camera", uptime: "Uptime",
   },
@@ -207,7 +210,8 @@ function render(d) {
       (b) => b.classList.toggle("active", b.dataset.mode === s.mode));
   }
   $("modeName").textContent = s.mode ? t("modes")[s.mode] : statusText(sys.status);
-  $("multiPill").classList.toggle("hidden", (s.models_running || 1) < 2);
+  $("multiPill").classList.toggle("hidden", (s.models_running || 1) < 2 || s.mode === "emotion");
+  $("emotionPill").classList.toggle("hidden", s.mode !== "emotion");
   faceBlur = !!s.face_blur;
   $("privacyPill").classList.toggle("hidden", !faceBlur);
   $("privacyBtn").classList.toggle("on", faceBlur);
@@ -366,11 +370,11 @@ document.querySelectorAll("#langBtn span").forEach((s) => {
 });
 
 // 操作員快捷鍵(輸入框中不觸發)
-const MODE_KEYS = ["detect", "segment", "pose", "multi", "openvocab"];
+const MODE_KEYS = ["detect", "segment", "pose", "multi", "openvocab", "emotion"];
 document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT") return;
   const k = e.key.toLowerCase();
-  if (k >= "1" && k <= "5") setMode(MODE_KEYS[Number(k) - 1]);
+  if (k >= "1" && k <= "6") setMode(MODE_KEYS[Number(k) - 1]);
   else if (k === "g") startGame();
   else if (k === "b") post("/api/benchmark");
   else if (k === "d") ask(t("q1"));
