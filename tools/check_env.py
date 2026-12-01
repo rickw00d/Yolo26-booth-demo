@@ -132,7 +132,15 @@ def check_cameras(cfg):
         report(OK if fps >= 20 else WARN, f"攝影機 #{idx}{mark}",
                f"{cam.actual_size[0]}×{cam.actual_size[1]},實測 {fps:.0f} FPS"
                + ("" if fps >= 20 else ";幀率偏低,檢查 MJPG 支援、USB 3 埠或光線"))
-    if isinstance(want, int) and not found_want:
+    if str(want).strip().lower() == "auto":
+        cam = Camera(cam_cfg)
+        cap = cam._open_device("auto")
+        if cap is None:
+            report(FAIL, "設定的攝影機", "camera.index = auto,找不到任何可用的攝影機")
+        else:
+            cap.release()
+            report(OK, "設定的攝影機", f"camera.index = auto,會使用 {cam.opened_device}")
+    elif isinstance(want, int) and not found_want:
         report(FAIL, "設定的攝影機", f"camera.index = {want} 打不開")
 
 
